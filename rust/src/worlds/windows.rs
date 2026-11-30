@@ -22,7 +22,22 @@ impl Dir {
         if path.as_os_str().is_empty() {
             return Err(Error::InvalidName);
         }
-        Ok(Self(nt::walk(path, true)?))
+        match nt::walk(path, true) {
+            Ok(dir) => Ok(Self(dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if path
+                    .ancestors()
+                    .skip(1)
+                    .any(|a| !a.as_os_str().is_empty() && a.metadata().is_ok_and(|m| !m.is_dir()))
+                {
+                    return Err(Error::Io(std::io::Error::from_raw_os_error(
+                        windows_sys::Win32::Foundation::ERROR_DIRECTORY as i32,
+                    )));
+                }
+                Err(e.into())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
     pub fn child(&self, name: impl AsRef<OsStr>, create: bool) -> Result<Self> {
         if name.as_ref() == OsStr::new(".") {

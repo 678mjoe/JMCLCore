@@ -173,7 +173,24 @@ mod platform {
             Self::root_native(path.as_ref())
         }
         pub(crate) fn root_native(path: &std::ffi::OsStr) -> io::Result<Self> {
-            Ok(Self(fs::walk(Path::new(path), true)?))
+            let p = Path::new(path);
+            match fs::walk(p, true) {
+                Ok(dir) => Ok(Self(dir)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    // On Windows, std::fs::create_dir_all reports ERROR_PATH_NOT_FOUND
+                    // when an existing ancestor is a regular file, whereas Zig's
+                    // createDirPathOpen classifies that ancestor collision as NotDir.
+                    if p.ancestors().skip(1).any(|a| {
+                        !a.as_os_str().is_empty() && a.metadata().is_ok_and(|m| !m.is_dir())
+                    }) {
+                        return Err(io::Error::from_raw_os_error(
+                            windows_sys::Win32::Foundation::ERROR_DIRECTORY as i32,
+                        ));
+                    }
+                    Err(e)
+                }
+                Err(e) => Err(e),
+            }
         }
         pub fn child(&self, name: &str, create: bool) -> io::Result<Self> {
             self.child_bytes(name.as_bytes(), create)
