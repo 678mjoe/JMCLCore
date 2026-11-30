@@ -90,6 +90,7 @@ pub(crate) struct OrdinaryFiles {
     total: u64,
 }
 impl ReadPlan {
+    #[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
     pub(crate) fn ordinary_files(&self) -> Option<OrdinaryFiles> {
         if self.loader != "none"
             || !self.native_extractions.is_empty()
@@ -148,10 +149,7 @@ pub(crate) use completion::{
 
 impl ReadPlan {
     /// Isolated projection view; opaque version/client identity is never converted.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "projection-only seam awaits preparation routing")
-    )]
+    #[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
     pub(crate) fn project_assets(
         &self,
         root: &crate::store::ArtifactRoot,
@@ -181,16 +179,10 @@ impl ReadPlan {
 mod projection_tests;
 
 /// Private capability selected before opening destination roots. No archive callbacks.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "zero-archive preparation awaits routing")
-)]
+#[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
 pub(crate) struct ZeroNativePreparation<'a>(&'a ReadPlan);
 impl ReadPlan {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "zero-archive preparation awaits routing")
-    )]
+    #[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
     pub(crate) fn zero_native_preparation(&self) -> Option<ZeroNativePreparation<'_>> {
         self.native_extractions
             .is_empty()
@@ -198,16 +190,14 @@ impl ReadPlan {
     }
 }
 impl ZeroNativePreparation<'_> {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "zero-archive preparation awaits routing")
-    )]
+    #[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
     pub(crate) fn prepare(
         &self,
         root: &crate::store::ArtifactRoot,
     ) -> Result<crate::install::Preparation, crate::install::Error> {
         self.prepare_with(root, crate::install::prepare::secure_nonce)
     }
+    #[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
     fn prepare_with(
         &self,
         root: &crate::store::ArtifactRoot,

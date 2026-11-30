@@ -157,17 +157,12 @@ impl<W: Write> Presentation for Rpc<'_, W> {
     }
 }
 enum FileInput<'a> {
+    #[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
     Ordinary(&'a OrdinaryFiles),
     Vanilla(&'a [install::ByteFile], u64),
 }
 impl ReadPlan {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "isolated ordinary controller is exercised by bounded fixtures"
-        )
-    )]
+    #[cfg_attr(not(all(test, target_os = "linux")), allow(dead_code))]
     pub(crate) fn complete_ordinary<T: install::Transport>(
         &self,
         id: &str,

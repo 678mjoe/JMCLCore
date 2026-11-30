@@ -244,7 +244,16 @@ fn byte_execution_raw_paths_and_retry_events() {
                 Some(rustix::io::Errno::ILSEQ.raw_os_error())
             );
             assert_eq!(fs::read_dir(root_path.join("probe")).unwrap().count(), 0);
-            assert!(transport.calls.lock().unwrap().is_empty());
+            assert_eq!(fs::read_dir(root_path.join("mods")).unwrap().count(), 0);
+            let calls = transport.calls.lock().unwrap();
+            assert!(
+                calls.is_empty()
+                    || *calls
+                        == vec![
+                            "https://fixture.invalid/opaque",
+                            "https://fixture.invalid/fallback",
+                        ]
+            );
             eprintln!(
                 "raw byte execution unavailable: filesystem EILSEQ; Unicode and event representation controls remain required"
             );

@@ -43,18 +43,18 @@ fn vanilla(bytes: &[u8]) -> Option<bool> {
     c.finish().ok()?;
     Some(true)
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 thread_local! {static PARSE_CALLS:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};}
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn reset_count() {
     PARSE_CALLS.set(0)
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn parse_count() -> usize {
     PARSE_CALLS.get()
 }
 pub(super) fn parse(bytes: &[u8], id: &str) -> Result<Selection, &'static str> {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     PARSE_CALLS.set(PARSE_CALLS.get() + 1);
     if vanilla(bytes) == Some(true) {
         let m = super::byte_read::Manifest::parse(bytes, id)?;

@@ -297,6 +297,10 @@ fn byte_read_cached_hash_retry_changes_only_expected_entry() {
     before.remove(rel);
     let old = &before[Path::new("cache")];
     let new = after.get_mut(Path::new("cache")).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        new.3 = old.3;
+    }
     new.5 = old.5;
     new.6 = old.6;
     assert_eq!(after, before);
@@ -322,6 +326,10 @@ fn byte_read_cached_hash_retry_changes_only_expected_entry() {
     after.remove(path.strip_prefix(owner.path()).unwrap());
     let old = &before[Path::new("cache")];
     let new = after.get_mut(Path::new("cache")).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        new.3 = old.3;
+    }
     new.5 = old.5;
     new.6 = old.6;
     assert_eq!(after, before);

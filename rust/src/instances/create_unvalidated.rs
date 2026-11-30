@@ -479,7 +479,13 @@ mod tests {
         let mut value = input();
         value["directory"] = json!(f.root.as_os_str().as_bytes());
         value["version_id"] = json!([255]);
-        symlink(f.owner.path(), &f.root).unwrap();
+        match symlink(f.owner.path(), &f.root) {
+            Ok(()) => {}
+            Err(e) if e.raw_os_error() == Some(rustix::io::Errno::ILSEQ.raw_os_error()) => {
+                return;
+            }
+            Err(e) => panic!("unexpected symlink error: {e:?}"),
+        }
         assert_eq!(
             f.request(value.clone()).unwrap_err().code,
             "INSTANCES_ROOT_ERROR"

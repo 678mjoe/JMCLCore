@@ -411,11 +411,11 @@ fn disabled_switch_preserves_byte_paths_and_immutable_peers() {
                                 .raw_os_error(),
                             Some(libc::EILSEQ)
                         );
+                        std::fs::remove_dir_all(&game).unwrap();
+                        continue;
                     }
                     #[cfg(windows)]
                     panic!("unexpected: {}", String::from_utf8_lossy(&first));
-                    std::fs::remove_dir_all(&game).unwrap();
-                    continue;
                 }
                 let reg = game.join(".jmcl/content.json");
                 let unrelated = json!({"kind":"mod","file":b"mods/unrelated-\xff.jar".to_vec(),"sha1":hash,"size":7,"source":{"provider":"manual","project_id":null,"version_id":null,"slug":null},"enabled":true,"as_dependency":false});
@@ -928,16 +928,18 @@ fn raw_switch_cli_and_server_rpc_preserve_results() {
                     };
                     if initial.0 != 0 {
                         #[cfg(unix)]
-                        assert_eq!(
-                            std::fs::File::create(game.join(native(&old)))
-                                .unwrap_err()
-                                .raw_os_error(),
-                            Some(libc::EILSEQ)
-                        );
+                        {
+                            assert_eq!(
+                                std::fs::File::create(game.join(native(&old)))
+                                    .unwrap_err()
+                                    .raw_os_error(),
+                                Some(libc::EILSEQ)
+                            );
+                            std::fs::remove_dir_all(&root).unwrap();
+                            continue;
+                        }
                         #[cfg(windows)]
                         panic!("unexpected: {initial:?}");
-                        std::fs::remove_dir_all(&root).unwrap();
-                        continue;
                     }
                     let mut switch_args = args.clone();
                     switch_args.extend(["--version".into(), version.into()]);

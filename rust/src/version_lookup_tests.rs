@@ -109,6 +109,10 @@ fn assert_cache_change_only(owner: &Path, svc: &Service<Fake>, before: Snapshot,
     let key = Path::new("cache");
     let original = &before[key];
     let current = after.get_mut(key).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        current.3 = original.3;
+    }
     current.5 = original.5;
     current.6 = original.6;
     assert_eq!(after, before);

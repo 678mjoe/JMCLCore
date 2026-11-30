@@ -16,7 +16,7 @@ mod delete_byte_tests;
 mod install_selection;
 mod manifest_ordered;
 pub(crate) use install_selection::Selection as InstallSelection;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use install_selection::{
     parse_count as install_parse_count, reset_count as reset_install_parse_count,
 };

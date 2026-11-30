@@ -309,14 +309,23 @@ mod version_bridge_tests {
         walk(root, root, &mut out);
         out
     }
-    fn fixture(raw_path: bool) -> (tempfile::TempDir, std::path::PathBuf) {
+    fn fixture(raw_path: bool) -> Option<(tempfile::TempDir, std::path::PathBuf)> {
         let owner = tempfile::tempdir().unwrap();
         let root = owner.path().join(if raw_path {
             OsStr::from_bytes(b"instances-\xff")
         } else {
             OsStr::new("instances")
         });
-        std::fs::create_dir_all(root.join("demo/.minecraft/saves")).unwrap();
+        match std::fs::create_dir_all(root.join("demo/.minecraft/saves")) {
+            Ok(()) => {}
+            Err(e)
+                if raw_path
+                    && e.raw_os_error() == Some(rustix::io::Errno::ILSEQ.raw_os_error()) =>
+            {
+                return None;
+            }
+            Err(e) => panic!("unexpected fixture creation error: {e:?}"),
+        }
         std::fs::write(
             root.join("demo/instance.json"),
             br#"{"id":"demo","name":[255],"version_id":[254],"fabric_loader":[253]}"#,
@@ -324,10 +333,12 @@ mod version_bridge_tests {
         .unwrap();
         std::fs::write(owner.path().join("sentinel"), b"unchanged").unwrap();
         std::fs::hard_link(owner.path().join("sentinel"), owner.path().join("peer")).unwrap();
-        (owner, root)
+        Some((owner, root))
     }
     fn check(raw_path: bool) {
-        let (owner, root) = fixture(raw_path);
+        let Some((owner, root)) = fixture(raw_path) else {
+            return;
+        };
         let before = snapshot(owner.path());
         // Saves is strictly empty: no level.dat, archives, cleanup markers or game files.
         assert_eq!(

@@ -208,7 +208,7 @@ pub(crate) fn run<M: version::Transport, T: Transport>(
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn handle_with<M: version::Transport, T: Transport>(
     out: &mut impl Write,
     id: &str,

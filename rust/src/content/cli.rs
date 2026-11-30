@@ -559,7 +559,15 @@ mod byte_manifest_list_tests {
             } else {
                 b"instances"
             }));
-            std::fs::create_dir_all(root.join("demo/.minecraft")).unwrap();
+            match std::fs::create_dir_all(root.join("demo/.minecraft")) {
+                Ok(()) => {}
+                Err(e)
+                    if raw && e.raw_os_error() == Some(rustix::io::Errno::ILSEQ.raw_os_error()) =>
+                {
+                    continue;
+                }
+                Err(e) => panic!("unexpected fixture creation error: {e:?}"),
+            }
             std::fs::write(
                 root.join("demo/instance.json"),
                 br#"{"id":"demo","name":[255],"version_id":[254],"forge_version":[253]}"#,

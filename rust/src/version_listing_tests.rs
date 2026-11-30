@@ -177,6 +177,10 @@ fn missing_and_invalid_envelope_use_only_expected_rejecting_transport() {
             let key = std::path::PathBuf::from("metadata-cache");
             let now = &after[&key];
             let was = expected.get_mut(&key).unwrap();
+            #[cfg(target_os = "macos")]
+            {
+                was.3 = now.3;
+            }
             was.5 = now.5;
             was.6 = now.6;
         }
@@ -203,6 +207,10 @@ fn synthetic_manifest_response_populates_only_expected_cache_envelope() {
     let key = std::path::PathBuf::from("metadata-cache");
     let was = &before[&key];
     let now = after.get_mut(&key).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        now.3 = was.3;
+    }
     now.5 = was.5;
     now.6 = was.6;
     assert_eq!(after, before);

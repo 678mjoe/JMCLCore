@@ -18,7 +18,7 @@ PINS = {
     "rust": {
         "rust/src/store/unix.rs": "1a4e7eece2fc0dc96dd7365fea68298e5d8c3f9d57944fa93b1cc1b6771614e2",
         "rust/src/store/windows.rs": "9e4a287710801d3220262388143b2ab39824354438292bad13b4d342605b9aba",
-        "rust/src/store/commands.rs": "caffbc947ff8b0dba36eaa32dfa0b8ab2896385fa3f40b1bee2f6f4cec6ca5fb",
+        "rust/src/store/commands.rs": "9f27abc0d0eda0ac93271d0f7628209d691a8a58eb5578c831b63e88ce8a523f",
     },
 }
 
