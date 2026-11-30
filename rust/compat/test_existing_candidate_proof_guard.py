@@ -24,7 +24,8 @@ class ReviewGuard(unittest.TestCase):
             guard.validate(self.data)
 
     def test_non_test_wiring_rejected(self):
-        self.data[guard.MANAGED] = self.data[guard.MANAGED].replace(b'#[cfg(test)]\n', b'', 1)
+        managed = self.data[guard.MANAGED].replace(b'\r\n', b'\n')
+        self.data[guard.MANAGED] = managed.replace(b'#[cfg(test)]\n', b'', 1)
         with self.assertRaisesRegex(ValueError, 'cfg\\(test\\)'):
             guard.validate(self.data)
 
