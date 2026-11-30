@@ -210,25 +210,36 @@ fn mojang_install_verifies_persists_skips_reinstall_and_cleans_failures() {
     let java_url = "https://piston-data.mojang.com/v1/objects/java-bin";
     let license_url = "https://piston-data.mojang.com/v1/objects/license";
 
-    let manifest_doc = serde_json::json!({
-        "files": {
-            (exe_rel()): {
-                "type": "file",
-                "executable": true,
-                "downloads": { "raw": { "sha1": sha1_hex(&probe_bytes), "size": probe_bytes.len(), "url": java_url } }
-            },
-            "legal": { "type": "directory" },
-            "legal/java.base/LICENSE": {
-                "type": "file",
-                "executable": false,
-                "downloads": { "raw": { "sha1": sha1_hex(license_bytes), "size": license_bytes.len(), "url": license_url } }
-            },
-            "legal/java.compiler/LICENSE": {
-                "type": "link",
-                "target": "../java.base/LICENSE"
-            }
-        }
-    });
+    let mut manifest_files = serde_json::Map::new();
+    manifest_files.insert(
+        exe_rel().to_owned(),
+        serde_json::json!({
+            "type": "file",
+            "executable": true,
+            "downloads": { "raw": { "sha1": sha1_hex(&probe_bytes), "size": probe_bytes.len(), "url": java_url } }
+        }),
+    );
+    manifest_files.insert(
+        "legal".to_owned(),
+        serde_json::json!({ "type": "directory" }),
+    );
+    manifest_files.insert(
+        "legal/java.base/LICENSE".to_owned(),
+        serde_json::json!({
+            "type": "file",
+            "executable": false,
+            "downloads": { "raw": { "sha1": sha1_hex(license_bytes), "size": license_bytes.len(), "url": license_url } }
+        }),
+    );
+    #[cfg(unix)]
+    manifest_files.insert(
+        "legal/java.compiler/LICENSE".to_owned(),
+        serde_json::json!({
+            "type": "link",
+            "target": "../java.base/LICENSE"
+        }),
+    );
+    let manifest_doc = serde_json::json!({ "files": manifest_files });
     let manifest_bytes = serde_json::to_vec(&manifest_doc).unwrap();
     let catalog_doc = serde_json::json!({
         platform: {
@@ -285,7 +296,7 @@ fn mojang_install_verifies_persists_skips_reinstall_and_cleans_failures() {
     assert_eq!(outcome.receipt.provider, Provider::Mojang);
     assert_eq!(outcome.receipt.major_version, 17);
     assert_eq!(outcome.receipt.executable, exe_rel());
-    assert_eq!(outcome.receipt.files_total, 3);
+    assert_eq!(outcome.receipt.files_total, if cfg!(unix) { 3 } else { 2 });
 
     let recorded = events.into_inner().unwrap();
     let stages: Vec<Stage> = recorded

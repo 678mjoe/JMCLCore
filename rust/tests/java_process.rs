@@ -64,7 +64,7 @@ fn managed_receipt_preference_and_download_error_policy() {
     let dir = tempfile::tempdir().unwrap();
     let platform =
         receipt::platform_name(managed::host_os().unwrap(), managed::host_arch().unwrap()).unwrap();
-    let rt = dir.path().join("runtimes/mojang-fixture");
+    let rt = dir.path().join("runtimes").join("mojang-fixture");
     std::fs::create_dir_all(rt.join("bin")).unwrap();
     let executable = if cfg!(windows) {
         "bin/java.exe"
