@@ -20,7 +20,7 @@ def snapshot(root, identity=True):
         state = (p.read_bytes() if p.is_file() else None,)
         if identity:
             state += (st.st_ino, st.st_mode, st.st_mtime_ns, st.st_nlink)
-        result[str(p.relative_to(root))] = state
+        result[p.relative_to(root).as_posix()] = state
     return result
 
 def setup(root):
