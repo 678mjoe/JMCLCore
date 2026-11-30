@@ -63,7 +63,11 @@ fn existing_regular_root_reports_not_directory_without_mutation() {
         assert_eq!(fs::read_dir(t.path()).unwrap().count(), 2);
         assert_eq!(
             open(&blocked.join("child")).unwrap_err().kind(),
-            io::ErrorKind::NotADirectory
+            if cfg!(windows) {
+                io::ErrorKind::NotFound
+            } else {
+                io::ErrorKind::NotADirectory
+            }
         );
         assert_eq!(fs::read_dir(t.path()).unwrap().count(), 2);
     }
