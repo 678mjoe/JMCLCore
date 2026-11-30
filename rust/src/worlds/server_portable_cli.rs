@@ -36,7 +36,25 @@ pub(super) fn root_native(path: &std::ffi::OsStr) -> Result<fs::Dir> {
     }
     #[cfg(windows)]
     {
-        Ok(fs::Dir(crate::store::windows::walk(Path::new(path), true)?))
+        let p = Path::new(path);
+        match crate::store::windows::walk(p, true) {
+            Ok(dir) => Ok(fs::Dir(dir)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // On Windows, std::fs::create_dir_all reports ERROR_PATH_NOT_FOUND
+                // when an existing ancestor is a regular file, whereas Zig's
+                // createDirPathOpen classifies that ancestor collision as NotDir.
+                if p.ancestors()
+                    .skip(1)
+                    .any(|a| !a.as_os_str().is_empty() && a.metadata().is_ok_and(|m| !m.is_dir()))
+                {
+                    return Err(Error::Io(io::Error::from_raw_os_error(
+                        windows_sys::Win32::Foundation::ERROR_DIRECTORY as i32,
+                    )));
+                }
+                Err(e.into())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 }
 fn load_with(
