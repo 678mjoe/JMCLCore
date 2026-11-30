@@ -33,6 +33,46 @@ parser.add_argument('--output')
 args = parser.parse_args()
 assert subprocess.check_output(['git', '-C', args.oracle_source, 'rev-parse', 'HEAD'], text=True).strip() == '5a4310debbcee26b3d2391bab2339f79cd6ec52e'
 BINS = {'zig': Path(args.zig).resolve(), 'rust': Path(args.rust).resolve()}
+ZIG007_ALLOWED = os.name == 'nt' and os.environ.get('JMCL_ALLOW_ZIG007_READONLY_RENAME') == '1'
+
+def zig007_error(family):
+    return {
+        'protocol': 1,
+        'id': 't',
+        'event': 'error',
+        'error': {
+            'code': 'CONTENT_TOGGLE_FAILED',
+            'message': 'Failed to toggle the datapack entry' if family == 'datapacks' else 'Failed to toggle the content entry',
+        },
+    }
+
+def is_zig007_expected_diff(row):
+    if not ZIG007_ALLOWED:
+        return False
+    family, op = row['method'].split('.')
+    if op not in ('enable', 'disable') or row['case'] not in ('string', 'array', 'native_array', 'integral'):
+        return False
+    expected_err = zig007_error(family)
+    if row['zig']['responses'] != [expected_err, expected_err]:
+        return False
+    zig_states = row['zig']['states']
+    if len(zig_states) != 2 or any(
+        s['normal'] is not (op != 'enable')
+        or s['disabled'] is not (op == 'enable')
+        or s['peer_links'] != 2
+        or len(s['registry']['entries']) != 1
+        or s['registry']['entries'][0]['enabled'] is not (op != 'enable')
+        for s in zig_states
+    ):
+        return False
+    rust_res = row['rust']['responses']
+    return (
+        len(rust_res) == 2
+        and rust_res[0].get('event') == 'result'
+        and rust_res[0].get('result', {}).get('changed') is True
+        and rust_res[1].get('event') == 'result'
+        and rust_res[1].get('result', {}).get('changed') is False
+    )
 PAYLOAD = b'owned opaque payload only'
 HASH = hashlib.sha1(PAYLOAD).hexdigest()
 
@@ -126,7 +166,10 @@ with owned_temp() as td:
                         response = json.loads(o.stdout)
                         responses.append(response)
                         if engine == 'zig' and case in ['string', 'array', 'native_array', 'missing_file_string', 'missing_file_array', 'integral']:
-                            require(response['event'] == ('error' if op == 'remove' and step == 1 else 'result'), (row, engine, step, "response['event'] == ('error' if op == 'remove' and step == 1 else 'result')"))
+                            if ZIG007_ALLOWED and op in ('enable', 'disable') and case in ('string', 'array', 'native_array', 'integral'):
+                                require(response['event'] == 'result' or response == zig007_error(family), (row, engine, step, 'ZIG-007 expected result or exact CONTENT_TOGGLE_FAILED'))
+                            else:
+                                require(response['event'] == ('error' if op == 'remove' and step == 1 else 'result'), (row, engine, step, "response['event'] == ('error' if op == 'remove' and step == 1 else 'result')"))
                             if op == 'remove' and step == 1:
                                 require(response.get('error', {}).get('code') == 'CONTENT_NOT_FOUND', (row, engine, step, "response.get('error', {}).get('code') == 'CONTENT_NOT_FOUND'"))
                         ps = peer.stat()
@@ -163,8 +206,12 @@ with owned_temp() as td:
                 rows.append(row)
 if args.output:
     Path(args.output).write_text(json.dumps(rows, indent=2))
-diffs = [r for r in rows if r['zig'] != r['rust']]
+all_diffs = [r for r in rows if r['zig'] != r['rust']]
+zig007_accepted = [r for r in all_diffs if is_zig007_expected_diff(r)]
+diffs = [r for r in all_diffs if not is_zig007_expected_diff(r)]
 print(len(rows), 'paired sequences;', len(rows) * 2, 'RPC pairs;', len(diffs), 'differing sequences')
+if zig007_accepted:
+    print(f'NOTE: ZIG-007 Windows readonly hardlink toggle accepted {len(zig007_accepted)} paired sequences (Rust succeeded, Zig returned CONTENT_TOGGLE_FAILED with unchanged disk)')
 for r in diffs:
     print('MISMATCH:', json.dumps(r, sort_keys=True))
 if violations:

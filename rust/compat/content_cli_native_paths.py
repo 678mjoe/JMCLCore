@@ -20,6 +20,7 @@ binaries = [Path(a.zig).resolve(), Path(a.rust).resolve()]
 assert subprocess.check_output(['git', '-C', a.oracle_source, 'rev-parse', 'HEAD'], text=True).strip() == '5a4310debbcee26b3d2391bab2339f79cd6ec52e'
 print('binary SHA256:', {str(b): hashlib.sha256(b.read_bytes()).hexdigest() for b in binaries})
 FAMILIES = {'mods': ('mod', '.jar'), 'resourcepacks': ('resourcepack', '.zip'), 'shaderpacks': ('shaderpack', '.zip'), 'datapacks': ('datapack', '.zip')}
+ZIG007_ALLOWED = os.name == 'nt' and os.environ.get('JMCL_ALLOW_ZIG007_READONLY_RENAME') == '1'
 checks = 0
 
 def native_bytes(value):
@@ -117,6 +118,9 @@ def execute(binary, family, raw, case, operations):
             lock = (content / 'session.lock').open('w+b')
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         history, diagnostics, failures = [], [], []
+        is_zig = (binary == binaries[0])
+        zig007_toggled = False
+        positive_case = case in ('normal', 'json', 'raw-file', 'repeat-directory', 'repeat-world', 'world-alias') or family == 'datapacks' and case in ('bad-manifest', 'no-manifest')
         for operation_index, op in enumerate(operations):
             argv = [str(binary), 'instance', family, op, 'demo', '--instances-directory', './' + directory]
             if case == 'repeat-directory':
@@ -145,20 +149,33 @@ def execute(binary, family, raw, case, operations):
                     for field in ('data', 'mode', 'ino', 'mtime'):
                         assert before[key][field] == after[key][field], (family, raw, case, op, name, field)
                     assert after[key]['nlink'] == before[key]['nlink'] - (1 if op == 'remove' and result.returncode == 0 else 0)
-                if case in ('normal', 'json', 'raw-file', 'repeat-directory', 'repeat-world', 'world-alias') or family == 'datapacks' and case in ('bad-manifest', 'no-manifest'):
-                    assert result.returncode == 0, (binary, family, raw, case, op, result.stdout, result.stderr)
-                    assert result.stderr == b''
-                    if op == 'disable':
-                        assert result.stdout == b'disabled\t' + native_bytes(file) + b'\n'
-                        assert not target.exists() and Path(str(target) + '.disabled').is_file()
-                        assert json.loads(registry.read_bytes())['entries'][0]['enabled'] is False
-                    if op == 'enable':
-                        assert result.stdout == b'enabled\t' + native_bytes(file) + b'\n'
-                        assert target.is_file() and not Path(str(target) + '.disabled').exists()
-                        assert json.loads(registry.read_bytes())['entries'][0]['enabled'] is True
-                    if op == 'remove':
-                        assert result.stdout == b'removed\t' + native_bytes(file) + b'\t' + entry['sha1'].encode() + b'\n'
-                        assert not target.exists() and json.loads(registry.read_bytes())['entries'] == []
+                if positive_case:
+                    if is_zig and ZIG007_ALLOWED and op == 'disable' and result.returncode == 1:
+                        assert result.stdout == b'', (binary, family, raw, case, op, result.stdout, result.stderr)
+                        expected_err = b'datapack disable failed: AccessDenied\n' if family == 'datapacks' else b'failed to disable content: AccessDenied\n'
+                        assert result.stderr == expected_err, (binary, family, raw, case, op, result.stdout, result.stderr)
+                        assert before == after, (family, raw, case, op, 'ZIG-007 failure mutated disk')
+                        assert target.is_file() and json.loads(registry.read_bytes())['entries'][0]['enabled'] is True
+                        zig007_toggled = True
+                    elif is_zig and ZIG007_ALLOWED and zig007_toggled and op == 'enable':
+                        assert result.returncode == 0 and result.stderr == b'', (binary, family, raw, case, op, result.stdout, result.stderr)
+                        assert result.stdout == b'unchanged\t' + native_bytes(file) + b'\tenabled\n'
+                        assert before == after, (family, raw, case, op, 'ZIG-007 unchanged enable mutated disk')
+                        assert target.is_file() and json.loads(registry.read_bytes())['entries'][0]['enabled'] is True
+                    else:
+                        assert result.returncode == 0, (binary, family, raw, case, op, result.stdout, result.stderr)
+                        assert result.stderr == b''
+                        if op == 'disable':
+                            assert result.stdout == b'disabled\t' + native_bytes(file) + b'\n'
+                            assert not target.exists() and Path(str(target) + '.disabled').is_file()
+                            assert json.loads(registry.read_bytes())['entries'][0]['enabled'] is False
+                        if op == 'enable':
+                            assert result.stdout == b'enabled\t' + native_bytes(file) + b'\n'
+                            assert target.is_file() and not Path(str(target) + '.disabled').exists()
+                            assert json.loads(registry.read_bytes())['entries'][0]['enabled'] is True
+                        if op == 'remove':
+                            assert result.stdout == b'removed\t' + native_bytes(file) + b'\t' + entry['sha1'].encode() + b'\n'
+                            assert not target.exists() and json.loads(registry.read_bytes())['entries'] == []
                 if case == 'locked':
                     assert result.returncode == (0 if op == 'list' else 1)
                     if op != 'list':
@@ -181,6 +198,7 @@ def execute(binary, family, raw, case, operations):
             lock.close()
         fixture['keep'] = bool(failures) or os.name == 'nt'
         return {'history': history, 'diagnostics': diagnostics, 'failures': failures,
+                'zig007_toggled': zig007_toggled,
                 'retained_fixture': fixture['path'] if fixture['keep'] else None}
 
 raw_supported = False
@@ -244,7 +262,16 @@ for family in FAMILIES:
                     # Always collect the other engine, even for fixture or
                     # subprocess errors; these never become acceptance.
                     reports.append({'failures': [{'error': repr(error)}], 'engine': str(binary)})
-            if any(report['failures'] for report in reports) or reports[0]['history'] != reports[1]['history']:
+            history_diff = reports[0]['history'] != reports[1]['history']
+            zig007_ok = (
+                history_diff
+                and ZIG007_ALLOWED
+                and reports[0].get('zig007_toggled')
+                and len(reports[0]['history']) == len(reports[1]['history']) == len(ops)
+                and reports[0]['history'][0] == reports[1]['history'][0]
+                and ('remove' not in ops or reports[0]['history'][3] == reports[1]['history'][3])
+            )
+            if any(report['failures'] for report in reports) or (history_diff and not zig007_ok):
                 print('LOCAL_CLI_CASE_FAILURE ' + json.dumps({'family': family, 'raw': raw,
                       'case': case, 'engines': [str(b) for b in binaries], 'reports': reports}), flush=True)
                 raise AssertionError((family, raw, case, 'strict per-engine contract or differential failure'))

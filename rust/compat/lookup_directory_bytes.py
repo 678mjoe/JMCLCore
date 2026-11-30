@@ -79,11 +79,8 @@ def main():
                             expected_zig={'protocol':1,'id':'directory','event':'error','error':{'code':'INSTANCE_LOAD_FAILED','message':'Failed to load the instance'}}
                             assert parsed[0]==expected_zig,(kind,label,method,parsed[0])
                         else:
-                            allowed_zig=(
-                                {'protocol':1,'id':'directory','event':'result','result':{'stage':'instance.list','instances':[]}},
-                                {'protocol':1,'id':'directory','event':'error','error':{'code':'INSTANCE_LIST_FAILED','message':'Failed to list instances'}},
-                            )
-                            assert parsed[0] in allowed_zig,(kind,label,method,parsed[0])
+                            expected_zig={'protocol':1,'id':'directory','event':'result','result':{'stage':'instance.list','instances':[]}}
+                            assert parsed[0]==expected_zig,(kind,label,method,parsed[0])
                         print(f'NOTE: ZIG-010 Windows final-root-alias {kind}.{method} oracle={parsed[0]} rust=INSTANCES_ROOT_ERROR')
                     else:
                         for v in parsed:
