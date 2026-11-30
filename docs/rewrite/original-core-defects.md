@@ -19,7 +19,7 @@
 | [ZIG-003](#zig-003) | loader 最终响应读取已释放的 hash | 未修 | 持有 hash 至序列化；严格 RPC 差分仍不同 |
 | [ZIG-004](#zig-004) | 动态 f64 转 u64 上界触发进程 abort | 未修 | 安全返回现有参数错误；不能称为退出行为一致 |
 | [ZIG-005](#zig-005) | Windows 竞争中的 GC 锁返回错误而非等待 | 未修 | 保留互斥并等待；原版等待语义差异仍单列 |
-| [ZIG-006](#zig-006) | Java 归档解包的 staging 写入边界不足 | 已有隔离证据 | 安全例外已批准；实现与验证尚未完成 |
+| [ZIG-006](#zig-006) | Java 归档解包的 staging 写入边界不足 | 已有隔离证据 | Rust 已实现 staging 边界防护并通过本地 macOS ARM64 离线对抗测试；四平台与实网验收待执行 |
 | [ZIG-007](#zig-007) | Windows 禁用内容换版在只读硬链接重命名时失败 | 原生观察确认特定案例 | Rust 保持禁用状态并完成换版；差分须显式选择窄例外 |
 | [ZIG-008](#zig-008) | Windows loader verbatim 路径混用分隔符导致准备失败 | 原生 neo/success 与最小路径实验已确认 | 75 个引擎 / 12 个 RPC 已观察差异；仅显式精确案例门禁 |
 
@@ -88,7 +88,7 @@
 - **条件与影响：** 特制或被篡改的归档到达 runtime 解包路径时，仅检查条目名称不足以保证实际写入留在 staging 内：路径解析可能经过将目标重定向出去的符号链接。影响受运行进程权限约束；没有证据表明官方发行归档被篡改，也没有权限提升结论。
 - **源码与已有证据：** 原版 `src/java/runtime_installer.zig` 约 1060 行使用的 Zulu 解包调用，以及固定 Zig 0.16.0 `lib/std/tar.zig:588–671`。此前仅在一次性隔离临时目录中观察到 staging 外写入。这一观察只覆盖上述隔离条件，不构成完整归档安全审计。
 - **批准的预期：** 允许合法内部链接，禁止实际解包写入逃离 staging；详见[安全边界决策](archive-safety-decision.md)。这不是一刀切禁止 symlink，更不能据此拒绝安全的只读 manifest/world 别名。
-- **Rust 状态：** 实现与验收仍待完成；不能因原则获批就把 `runtime.install`、下载后启动或归档防护标记为已验证。现有本地/已安装 Java 的执行证据不覆盖此路径。
+- **Rust 状态：** Rust 已在 [`tar_extract.rs`](../../rust/src/java/tar_extract.rs) 与 [`installer.rs`](../../rust/src/java/installer.rs) 实现 `tar.gz` staging 写入边界防护，允许合法内部相对 symlink 并拒绝路径穿越和通过中间 symlink 逃逸 staging 的写入；本地 macOS ARM64 已通过对抗单元测试与 `tests/java_runtime_install.rs` 集成测试。四平台原生 CI 与公网真实运行验收仍待执行，不能据此将 `full_compatibility` 或 `replacement_allowed` 置为 true。
 - **以后修 Zig：** 审核解包期间每次写入和路径组件解析的目录边界，保留正常内部链接；通过安全的内部链接、拒绝案例和清理行为回归验证。应单独记录工具链依赖，不悄然改变正常归档/协议契约。
 
 <a id="zig-007"></a>

@@ -514,8 +514,7 @@ struct ExecuteEnvelope<'a> {
     source: Source,
     result: ExecuteResult<'a>,
 }
-/// Existing/local runtime resolution only. Managed archive acquisition is an
-/// explicitly unavailable dependency, not a no-op success or alternate downloader.
+/// Existing/local runtime resolution plus managed archive acquisition when enabled.
 fn execute_parsed<T: Transport>(
     out: &mut impl Write,
     id: &str,
@@ -536,6 +535,7 @@ fn execute_parsed<T: Transport>(
         .map(|s| s.as_str())
         .collect::<Vec<_>>();
     let java_paths = p.java_paths.iter().map(|s| s.as_str()).collect::<Vec<_>>();
+    let mut write_failure: Option<io::Error> = None;
     let prepared = super::executor::prepare(
         service,
         super::executor::Input {
@@ -554,8 +554,33 @@ fn execute_parsed<T: Transport>(
             store_directory: &p.store,
         },
         env,
-        |request| managed::resolve(env, request, &mut |_, _| Err("JavaDownloadFailed")),
+        |request| {
+            managed::resolve(env, request, &mut |major, store_dir| {
+                match crate::install::stream::stream(
+                    |sink| {
+                        crate::java::installer::resolve_downloader(
+                            env,
+                            major,
+                            store_dir,
+                            Some(&|ev: &crate::java::installer::Event| {
+                                let _ = sink(ev.clone());
+                            }),
+                        )
+                    },
+                    |event| crate::java::rpc::write_event(out, id, &event),
+                ) {
+                    Ok(res) => res,
+                    Err(io_err) => {
+                        write_failure = Some(io_err);
+                        Err("JavaDownloadFailed")
+                    }
+                }
+            })
+        },
     );
+    if let Some(io_err) = write_failure {
+        return Err(io_err);
+    }
     let prepared = match prepared {
         Ok(v) => v,
         Err(e) => {

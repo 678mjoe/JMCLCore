@@ -16,16 +16,15 @@ new `dispatch-audit.json` records a **manual source review**, checked for drift:
   an identical symbol name in another module as the implementation.
 - Server RPC handlers reject non-Linux targets. This says nothing about the
   separate portable server CLI surface or its acceptance evidence.
-- `java.runtime.install` is **blocked and not implemented**: the reviewed
-  dispatcher reaches its inventory-only `NOT_IMPLEMENTED` fallback. It has no
-  runtime-evidence reference and is never invoked by this audit.
+- `java.runtime.install` is **statically routed** through `java::rpc::handle`
+  and `java::installer::install_production`.
 
-The current result is 106 inventoried names, 105 static handler associations,
-and one explicitly blocked fallback. These are **classification counts, not a
-completion fraction**. A handler association does not prove successful operation,
-complete parameters, error precedence, events, receipts, filesystem effects,
-platform equivalence or automatic Java acquisition. In particular install,
-launch and server orchestration still lack automatic runtime acquisition.
+The current result is 106 inventoried names, 106 static handler associations,
+and zero blocked fallbacks. These are **classification counts, not a
+completion fraction**. A handler association does not prove full cross-platform
+equivalence or live network parity across every host. Full compatibility and
+replacement flags remain `false` until four-platform CI and live runtime
+acceptance complete.
 
 ## What the validator proves and does not prove
 

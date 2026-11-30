@@ -3121,18 +3121,36 @@
     {
       "method": "java.runtime.install",
       "source_inventory": true,
-      "implementation": "not_started",
-      "success_cases": [],
-      "invalid_cases": [],
-      "error_cases": [],
-      "event_cases": [],
-      "disk_cases": [],
-      "platform_evidence": {},
+      "implementation": "implemented_slice",
+      "success_cases": [
+        "tests/java_runtime_install.rs: Mojang/Zulu install, staging confinement, RPC/CLI, managed::resolve"
+      ],
+      "invalid_cases": [
+        "tests/java_runtime_install.rs: RPC/CLI parameter validation"
+      ],
+      "error_cases": [
+        "tests/java_runtime_install.rs: major mismatch, ZIG-006 unsafe archive rejection and staging cleanup"
+      ],
+      "event_cases": [
+        "tests/java_runtime_install.rs: resolving/downloading/extracting/verifying/file/progress stream"
+      ],
+      "disk_cases": [
+        "tests/java_runtime_install.rs: executable bits, internal relative symlinks, .jmcl-runtime.json receipt, already_installed skip"
+      ],
+      "platform_evidence": {
+        "linux": "pending CI",
+        "macos_arm64": "executed locally with offline synthetic fixtures and compiled probe binary",
+        "macos_x86_64": "pending CI",
+        "windows": "pending native CI"
+      },
       "known_gaps": [
-        "Not implemented."
+        "Live Mojang/Azul network acceptance and four-platform native CI execution pending.",
+        "ZIG-006: Rust enforces staging confinement during tar.gz extraction; pinned Zig oracle differs on crafted symlink escapes."
       ],
       "compatible": false,
-      "approved_deviations": []
+      "approved_deviations": [
+        "ZIG-006: Rust rejects staging-escaping symlink writes during runtime tar.gz extraction while preserving legitimate internal links."
+      ]
     },
     {
       "method": "java.runtime.remove",

@@ -5,20 +5,25 @@ Baseline: Zig `5a4310debbcee26b3d2391bab2339f79cd6ec52e`.
 ## Implemented surface
 
 - `java.detect`, `java.runtime.list`, `java.runtime.remove`: `java::handle`.
+- `java.runtime.install`: `java::rpc::handle` (and `java::cli`), delegating to
+  `java::installer::install_production`.
 - `java.select`: `java::select::handle`, returning the shared `version::Response`;
   source must precede result in the JSONL envelope.
 - CLI equivalents via `java::cli`.
-- `java::managed::resolve`: internal local/managed/forced policy engine, with an
-  injected downloader. This is not itself a runtime installation implementation.
+- `java::managed::resolve`: internal local/managed/forced policy engine, wired
+  to `java::installer::resolve_downloader` when `allow_download = true` across
+  `install::service`, `launch::rpc`, and `launch::cli`.
 - `java::runtime_plan`: pure Mojang catalog/manifest and Azul package parsing.
+- `java::tar_extract` & `java::sha256`: bounded `.tar.gz` extraction enforcing
+  ZIG-006 staging confinement (preserving legitimate internal relative symlinks,
+  refusing symlink/traversal escapes) and streaming FIPS 180-4 SHA-256 verification.
 
-`java.runtime.install` is **not implemented**. Do not dispatch it to these pure
-planners, fabricate progress events, or mark runtime installation parity passed.
-Pending: staged publication, executable permissions, symlink creation, verified
-streaming downloads/retries, bounded archive extraction, original event ordering,
-probe-before-receipt and failure cleanup. Runtime trees remain separate from the
-instance hardlink/CAS mechanism, matching the baseline rather than inventing a
-new on-disk migration.
+`java.runtime.install` is now implemented across Mojang manifest multi-worker
+downloads and Azul Zulu `.tar.gz` archives (staged publication, executable
+permissions, internal symlink creation, verified streaming downloads/retries,
+probe-before-receipt, failure cleanup, and event streaming). Runtime trees
+remain separate from the instance hardlink/CAS mechanism, matching the baseline.
+Four-platform native CI and live Mojang/Azul network verification remain pending.
 
 ## Compatibility details worth preserving
 
@@ -48,7 +53,10 @@ new on-disk migration.
 `compat/java.py --zig ... --rust ...` runs 59 exact raw CLI/RPC/disk checks with
 preseeded metadata cache and synthetic executables. It makes no runtime download.
 
-`cargo test --lib java::` covers parser/policy/storage edge cases. The native
+`cargo test --lib java::` covers parser/policy/storage/sha256/tar-extract edge
+cases, and `cargo test --test java_runtime_install` covers offline Mojang &
+Zulu installs, ZIG-006 symlink-escape rejection, `managed::resolve` auto-fetch,
+and RPC/CLI contract behavior using a compiled host probe binary. The native
 `java_process` integration fixture compiles a real host executable (including PE
 on Windows), tests bounded probes, installed-receipt preference and download
 error mapping without downloading or installing a JVM.
@@ -56,8 +64,7 @@ error mapping without downloading or installing a JVM.
 `JMCL_ZIG_ORACLE=... cargo test --test java_receipts -- --ignored` proves a
 Rust-written receipt is directly readable by Zig without migration.
 
-Linux tests pass locally. Native Windows execution remains a CI gate. Before the
-network metadata dependency was added, the Java slice cross-checked for Windows;
-with reqwest/aws-lc, local cross-check requires the absent MinGW C compiler.
-Do not report that as a Windows runtime pass. Mojang/Azul pure planners currently
-have unit coverage, not full installed-runtime differential coverage.
+Local macOS ARM64 unit, integration, and Zig `java.py`/`java_receipts` checks
+pass; native Windows and Linux CI for the new installer path remain pending.
+Mojang/Azul pure planners and offline fixtures do not replace live network
+acceptance.

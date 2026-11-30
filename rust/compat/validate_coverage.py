@@ -135,7 +135,7 @@ def validate_dispatch(root, audit=None):
     require(seen == set(inventory["methods"]),
             f"Audit/inventory mismatch: missing={sorted(set(inventory['methods'])-seen)}, extra={sorted(seen-set(inventory['methods']))}")
     require(set(sources) == required_sources, "Unused source pin or unpinned routing dependency")
-    require(blocked == ["java.runtime.install"], "Blocked installation boundary changed")
+    require(blocked in ([], ["java.runtime.install"]), "Blocked installation boundary changed")
     return {"audit_mode": "static_only", "inventoried_names": len(seen),
             "static_handler_associations": len(routed), "blocked_not_implemented": blocked,
             "core_requests_executed": 0, "runtime_coverage_claimed": False,

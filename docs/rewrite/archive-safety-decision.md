@@ -20,13 +20,16 @@ contains a symbolic link in the abstract.
 
 ## Implementation and verification status
 
-The managed Java runtime archive installer remains incomplete, and its further
-verification is blocked. The approved boundary is a requirement, not evidence
-that the implementation already enforces it. Existing local-Java detection,
-selection and execution tests do not establish archive-installation correctness.
+Managed Java runtime archive installation and staging confinement are now
+implemented in Rust (`rust/src/java/tar_extract.rs` and
+`rust/src/java/installer.rs`). On Unix, every staging directory traversal and
+file/link creation uses `O_NOFOLLOW` descriptor-relative operations; on Windows,
+handle-relative opens reject reparse points; and symlink entries are checked by
+`runtime_plan::validate_link_target` to preserve legitimate internal relative
+links while rejecting any staging escape.
 
-Future acceptance must separately establish confinement, preservation of valid
-internal links, cleanup and publication behavior, and relevant platform behavior.
-The exception must remain explicit in compatibility records rather than being
-silently normalized in differential tests. It does not remove the other
-[replacement gates](README.md).
+Local macOS ARM64 unit tests and offline integration tests
+(`rust/tests/java_runtime_install.rs`) pass against adversarial symlinks,
+traversal attempts, and cleanup behavior. Four-platform native CI (including
+Windows and Linux) and live Mojang/Azul network acceptance remain pending, so
+this update does not satisfy the remaining [replacement gates](README.md).

@@ -28,8 +28,8 @@ class DispatchAuditTests(unittest.TestCase):
         with patch.object(validator.subprocess, "check_output", side_effect=AssertionError("execution forbidden")):
             result = validator.validate_dispatch(self.root, self.audit)
         self.assertEqual(result["inventoried_names"], 106)
-        self.assertEqual(result["static_handler_associations"], 105)
-        self.assertEqual(result["blocked_not_implemented"], ["java.runtime.install"])
+        self.assertEqual(result["static_handler_associations"], 106)
+        self.assertEqual(result["blocked_not_implemented"], [])
         self.assertEqual(result["core_requests_executed"], 0)
         self.assertFalse(result["runtime_coverage_claimed"])
         self.assertFalse(result["replacement_allowed"])
@@ -112,15 +112,42 @@ class DispatchAuditTests(unittest.TestCase):
         self.rejects("Unpinned family selector")
 
     def test_install_cannot_be_relabelled_as_handler(self):
-        self.audit["routes"][-1]["status"] = "static_handler_reviewed"
+        self.audit["routes"][7] = {
+            "id": "blocked_runtime_install",
+            "methods": ["java.runtime.install"],
+            "protocol_anchor": "method if known_method(method) => error(",
+            "source_links": [{"path": "rust/src/protocol.rs", "anchor": "\"NOT_IMPLEMENTED\""}],
+            "selector": {"kind": "inventory_fallback", "path": "rust/src/protocol.rs"},
+            "platform": "all_targets_not_implemented",
+            "status": "static_handler_reviewed",
+            "runtime_evidence": {"status": "not_executed_blocked", "scope": "blocked", "paths": []},
+        }
         self.rejects("Invalid fallback association")
 
     def test_other_method_cannot_be_assigned_blocked_fallback(self):
-        self.audit["routes"][-1]["methods"] = ["invented.method"]
+        self.audit["routes"].append({
+            "id": "blocked_other",
+            "methods": ["invented.method"],
+            "protocol_anchor": "method if known_method(method) => error(",
+            "source_links": [{"path": "rust/src/protocol.rs", "anchor": "\"NOT_IMPLEMENTED\""}],
+            "selector": {"kind": "inventory_fallback", "path": "rust/src/protocol.rs"},
+            "platform": "all_targets_not_implemented",
+            "status": "blocked_not_implemented",
+            "runtime_evidence": {"status": "not_executed_blocked", "scope": "blocked", "paths": []},
+        })
         self.rejects("Invalid fallback association")
 
     def test_blocked_install_cannot_claim_executed_evidence(self):
-        self.audit["routes"][-1]["runtime_evidence"]["paths"] = ["rust/compat/java.py"]
+        self.audit["routes"][7] = {
+            "id": "blocked_runtime_install",
+            "methods": ["java.runtime.install"],
+            "protocol_anchor": "method if known_method(method) => error(",
+            "source_links": [{"path": "rust/src/protocol.rs", "anchor": "\"NOT_IMPLEMENTED\""}],
+            "selector": {"kind": "inventory_fallback", "path": "rust/src/protocol.rs"},
+            "platform": "all_targets_not_implemented",
+            "status": "blocked_not_implemented",
+            "runtime_evidence": {"status": "not_executed_blocked", "scope": "blocked", "paths": ["rust/compat/java.py"]},
+        }
         self.rejects("Blocked method given runtime evidence")
 
     def test_static_fixture_references_cannot_claim_execution(self):

@@ -1,8 +1,13 @@
 //! Java discovery and existing managed-runtime receipt compatibility.
 //! Network installation/selection is wired separately once metadata transport lands.
 pub mod detect;
+pub mod installer;
 pub mod receipt;
+pub mod rpc;
+pub mod sha256;
+pub(crate) mod staging;
 pub mod store;
+pub mod tar_extract;
 use crate::protocol::RpcError;
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
@@ -237,13 +242,7 @@ pub fn cli(args: &[String], out: &mut impl Write, err: &mut impl Write) -> io::R
                 writeln!(out, "removed\t{name}")?;
                 Ok(0)
             }
-            Some("install") => {
-                writeln!(
-                    err,
-                    "Rust rewrite method is not implemented; do not use as a replacement Core"
-                )?;
-                Ok(1)
-            }
+            Some("install") => run_runtime_install(&args[2..], out, err),
             _ => {
                 writeln!(
                     err,
@@ -268,6 +267,212 @@ fn object_params<T: serde::de::DeserializeOwned>(raw: &RawValue) -> Result<T, se
         return serde_json::from_str("!");
     }
     serde_json::from_str(raw.get())
+}
+
+pub(crate) fn write_cli_runtime_event(
+    err: &mut impl Write,
+    event: &installer::Event,
+    last_percent: &mut u64,
+) -> io::Result<()> {
+    match event {
+        installer::Event::Stage(stage) => writeln!(err, "stage: {}", stage.as_str())?,
+        installer::Event::Retry(retry) => writeln!(
+            err,
+            "retry {}/{}: {} ({})",
+            retry.attempt, retry.max_attempts, retry.path, retry.error_name
+        )?,
+        installer::Event::Progress(progress) => {
+            if progress.bytes_total == 0 {
+                return Ok(());
+            }
+            let percent = progress.bytes_processed * 100 / progress.bytes_total;
+            let completed = progress.files_completed == progress.files_total;
+            if !completed && percent < *last_percent + 10 {
+                return Ok(());
+            }
+            *last_percent = percent;
+            writeln!(
+                err,
+                "download progress: {}/{} files, {}/{} bytes",
+                progress.files_completed,
+                progress.files_total,
+                progress.bytes_processed,
+                progress.bytes_total
+            )?;
+        }
+        installer::Event::File(_) => {}
+    }
+    err.flush()
+}
+
+fn run_runtime_install(
+    args: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    const USAGE: &str = "usage: jmcl-core java runtime install (--component NAME | --major N) [--provider auto|mojang|zulu] [--platform PLATFORM] [--store DIR] [--workers N] [--retries N] [--json]";
+    let mut store = default_store();
+    let mut component: Option<String> = None;
+    let mut major: Option<u16> = None;
+    let mut provider = installer::ProviderChoice::Auto;
+    let mut platform: Option<String> = None;
+    let mut workers: u8 = 8;
+    let mut retries: u8 = 2;
+    let mut json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--json" {
+            json = true;
+            i += 1;
+            continue;
+        }
+        if i + 1 >= args.len() {
+            writeln!(err, "{USAGE}")?;
+            return Ok(2);
+        }
+        let val = &args[i + 1];
+        match arg {
+            "--component" => {
+                if val.is_empty() {
+                    writeln!(err, "{USAGE}")?;
+                    return Ok(2);
+                }
+                component = Some(val.clone());
+            }
+            "--major" => {
+                let Ok(m) = val.parse::<u16>() else {
+                    writeln!(err, "invalid --major value")?;
+                    return Ok(2);
+                };
+                if m == 0 {
+                    writeln!(err, "invalid --major value")?;
+                    return Ok(2);
+                }
+                major = Some(m);
+            }
+            "--provider" => {
+                let Some(p) = installer::ProviderChoice::parse(val) else {
+                    writeln!(err, "provider must be auto, mojang, or zulu")?;
+                    return Ok(2);
+                };
+                provider = p;
+            }
+            "--platform" => {
+                if receipt::platform_target(val).is_none() {
+                    writeln!(err, "unknown platform")?;
+                    return Ok(2);
+                }
+                platform = Some(val.clone());
+            }
+            "--store" => {
+                if val.is_empty() {
+                    writeln!(err, "{USAGE}")?;
+                    return Ok(2);
+                }
+                store = val.clone();
+            }
+            "--workers" => {
+                let Ok(w) = val.parse::<u8>() else {
+                    writeln!(err, "{USAGE}")?;
+                    return Ok(2);
+                };
+                workers = w;
+            }
+            "--retries" => {
+                let Ok(r) = val.parse::<u8>() else {
+                    writeln!(err, "{USAGE}")?;
+                    return Ok(2);
+                };
+                retries = r;
+            }
+            _ => {
+                writeln!(err, "{USAGE}")?;
+                return Ok(2);
+            }
+        }
+        i += 2;
+    }
+
+    if component.is_some() == major.is_some() {
+        writeln!(err, "exactly one of --component or --major is required")?;
+        return Ok(2);
+    }
+
+    let env = std::env::vars_os().collect();
+    let mut last_percent = 0u64;
+    let outcome_res = crate::install::stream::stream(
+        |sink| {
+            let params = installer::InstallParams {
+                component: component.as_deref(),
+                major,
+                provider,
+                platform: platform.as_deref(),
+                store_directory: &store,
+                workers,
+                retries,
+            };
+            installer::install_production(
+                Some(&env),
+                &params,
+                Some(&|ev: &installer::Event| {
+                    let _ = sink(ev.clone());
+                }),
+            )
+        },
+        |ev| write_cli_runtime_event(err, &ev, &mut last_percent),
+    )?;
+
+    let outcome = match outcome_res {
+        Ok(o) => o,
+        Err(e) => {
+            writeln!(err, "managed runtime install failed: {e}")?;
+            return Ok(1);
+        }
+    };
+
+    if json {
+        let v = serde_json::json!({
+            "protocol": crate::PROTOCOL,
+            "result": {
+                "already_installed": outcome.already_installed,
+                "runtime": outcome.receipt.cli(&outcome.runtime_name),
+            }
+        });
+        serde_json::to_writer(&mut *out, &v)?;
+        writeln!(out)?;
+        return Ok(0);
+    }
+
+    let r = &outcome.receipt;
+    writeln!(out, "runtime\t{}", outcome.runtime_name)?;
+    writeln!(
+        out,
+        "alreadyInstalled\t{}",
+        if outcome.already_installed {
+            "true"
+        } else {
+            "false"
+        }
+    )?;
+    writeln!(
+        out,
+        "provider\t{}",
+        match r.provider {
+            receipt::Provider::Mojang => "mojang",
+            receipt::Provider::Zulu => "zulu",
+        }
+    )?;
+    writeln!(out, "major\t{}", r.major_version)?;
+    writeln!(
+        out,
+        "version\t{}",
+        r.version.as_deref().unwrap_or("unknown")
+    )?;
+    writeln!(out, "vendor\t{}", r.vendor.as_deref().unwrap_or("unknown"))?;
+    writeln!(out, "executable\t{}", r.executable)?;
+    Ok(0)
 }
 
 pub mod managed;

@@ -518,13 +518,23 @@ fn run<P: Planner, T: Transport>(
                 service::processor_loader(&plan, &p.prepare.selection)
             {
                 let environment = std::env::vars_os().collect();
-                let java = match service::processor_java(
-                    &plan,
-                    &p.java_paths,
-                    &p.java_policy,
-                    &p.store_directory.path()?,
-                    &environment,
-                ) {
+                let store_path = p.store_directory.path()?;
+                let java_res = stream::stream(
+                    |sink| {
+                        service::processor_java_with_reporter(
+                            &plan,
+                            &p.java_paths,
+                            &p.java_policy,
+                            &store_path,
+                            &environment,
+                            Some(&|ev: &crate::java::installer::Event| {
+                                let _ = sink(ev.clone());
+                            }),
+                        )
+                    },
+                    |event| crate::java::rpc::write_event(out, id, &event),
+                )?;
+                let java = match java_res {
                     Ok(java) => java,
                     Err(error) => {
                         let (code, message) = match error {

@@ -306,13 +306,24 @@ fn run_with_environment<P: Planner, T: Transport>(
                 }
             };
             if let Some(loader) = service::processor_loader(&plan, &p.prepare.selection) {
-                let java = match service::processor_java(
-                    &plan,
-                    &p.java_paths,
-                    &p.java_policy,
-                    &p.store_directory.path()?,
-                    environment,
-                ) {
+                let store_path = p.store_directory.path()?;
+                let mut last_percent = 0u64;
+                let java_res = stream::stream(
+                    |sink| {
+                        service::processor_java_with_reporter(
+                            &plan,
+                            &p.java_paths,
+                            &p.java_policy,
+                            &store_path,
+                            environment,
+                            Some(&|ev: &crate::java::installer::Event| {
+                                let _ = sink(ev.clone());
+                            }),
+                        )
+                    },
+                    |event| crate::java::write_cli_runtime_event(err, &event, &mut last_percent),
+                )?;
+                let java = match java_res {
                     Ok(java) => java,
                     Err(error) => {
                         writeln!(err, "processor Java resolution failed: {error}")?;

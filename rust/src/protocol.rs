@@ -262,6 +262,11 @@ pub fn handle_line(line: &[u8], out: &mut impl Write) -> io::Result<()> {
     {
         return result;
     }
+    if let Some(result) =
+        crate::java::rpc::handle(out, &request.id, &request.method, request.params)
+    {
+        return result;
+    }
     if let Some(result) = crate::version::handle(&request.method, request.params)
         .or_else(|| crate::java::select::handle(&request.method, request.params))
     {

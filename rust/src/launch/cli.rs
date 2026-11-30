@@ -162,6 +162,7 @@ fn execute(p: Args<'_>, out: &mut impl Write, err: &mut impl Write) -> io::Resul
     };
     let service = version::Service::new(transport, ".jmclcore/metadata-cache");
     let env = std::env::vars_os().collect();
+    let mut write_failure: Option<io::Error> = None;
     let prepared = executor::prepare(
         &service,
         executor::Input {
@@ -189,8 +190,52 @@ fn execute(p: Args<'_>, out: &mut impl Write, err: &mut impl Write) -> io::Resul
             store_directory: p.store,
         },
         Some(&env),
-        |request| managed::resolve(Some(&env), request, &mut |_, _| Err("JavaDownloadFailed")),
+        |request| {
+            managed::resolve(Some(&env), request, &mut |major, store_dir| {
+                match crate::install::stream::stream(
+                    |sink| {
+                        crate::java::installer::resolve_downloader(
+                            Some(&env),
+                            major,
+                            store_dir,
+                            Some(&|ev: &crate::java::installer::Event| {
+                                let _ = sink(ev.clone());
+                            }),
+                        )
+                    },
+                    |event| {
+                        use crate::java::installer::Event as RuntimeEvent;
+                        match event {
+                            RuntimeEvent::Stage(stage) => {
+                                writeln!(err, "java runtime stage: {}", stage.as_str())?
+                            }
+                            RuntimeEvent::Retry(retry) => writeln!(
+                                err,
+                                "java runtime retry {}/{}: {} ({})",
+                                retry.attempt, retry.max_attempts, retry.path, retry.error_name
+                            )?,
+                            RuntimeEvent::Progress(progress) => writeln!(
+                                err,
+                                "java runtime download: {}/{} bytes",
+                                progress.bytes_processed, progress.bytes_total
+                            )?,
+                            RuntimeEvent::File(_) => {}
+                        }
+                        err.flush()
+                    },
+                ) {
+                    Ok(res) => res,
+                    Err(io_err) => {
+                        write_failure = Some(io_err);
+                        Err("JavaDownloadFailed")
+                    }
+                }
+            })
+        },
     );
+    if let Some(io_err) = write_failure {
+        return Err(io_err);
+    }
     let prepared = match prepared {
         Ok(p) => p,
         Err(e) => {

@@ -215,7 +215,8 @@
     "auth.microsoft.device.poll": "Native implementation with finite synthetic evidence; see per-method matrix. Full contract/platform acceptance is not claimed.",
     "auth.microsoft.refresh": "Native implementation with finite synthetic evidence; see per-method matrix. Full contract/platform acceptance is not claimed.",
     "auth.minecraft.refresh_exchange": "Native implementation with finite synthetic evidence; see per-method matrix. Full contract/platform acceptance is not claimed.",
-    "auth.minecraft.exchange": "Native implementation with finite synthetic evidence; see per-method matrix. Full contract/platform acceptance is not claimed."
+    "auth.minecraft.exchange": "Native implementation with finite synthetic evidence; see per-method matrix. Full contract/platform acceptance is not claimed.",
+    "java.runtime.install": "Mojang and Azul Zulu runtime installation implemented with ZIG-006 staging confinement and wired into launch/install auto-acquisition; four-platform and live network acceptance pending."
   },
   "coverage_warning": "Method presence is not full parameter/platform/CLI/disk coverage. Consult milestone evidence and known gaps; do not substitute this binary for Zig."
 }

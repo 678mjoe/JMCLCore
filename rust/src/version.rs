@@ -348,6 +348,14 @@ impl<T: Transport> Service<T> {
             }
         }
     }
+    pub fn fetch_fresh(&self, url: &str, max: usize) -> Result<Vec<u8>, Error> {
+        let bytes = self.transport.get(url, max)?;
+        if bytes.len() > max {
+            return Err(Error::ResponseBodyTooLarge);
+        }
+        self.store(url, &bytes);
+        Ok(bytes)
+    }
     pub fn manifest(&self, source: Source) -> Result<Value, Error> {
         metadata::manifest(
             &self

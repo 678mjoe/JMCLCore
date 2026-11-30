@@ -104,14 +104,23 @@ pub fn processor_loader<'a>(
     }
 }
 /// Preserve policy resolution before the chain (including its cached shortcut).
-/// Missing runtime provisioning is explicit: archive installation is not part
-/// of this slice and must never become a synthetic success.
 pub fn processor_java(
     plan: &Plan,
     paths: &[String],
     policy: &str,
     store: &std::path::Path,
     environment: &crate::java::detect::Environment,
+) -> Result<String, &'static str> {
+    processor_java_with_reporter(plan, paths, policy, store, environment, None)
+}
+
+pub fn processor_java_with_reporter(
+    plan: &Plan,
+    paths: &[String],
+    policy: &str,
+    store: &std::path::Path,
+    environment: &crate::java::detect::Environment,
+    reporter: Option<&(dyn Fn(&crate::java::installer::Event) + Sync)>,
 ) -> Result<String, &'static str> {
     use crate::java::managed::{self, Policy};
     let policy = match policy {
@@ -130,8 +139,8 @@ pub fn processor_java(
         store_directory: store.to_string_lossy().into_owned(),
         allow_download: true,
     };
-    managed::resolve(Some(environment), &request, &mut |_, _| {
-        Err("NotImplemented")
+    managed::resolve(Some(environment), &request, &mut |major, store_dir| {
+        crate::java::installer::resolve_downloader(Some(environment), major, store_dir, reporter)
     })
     .map(|r| r.runtime.executable)
 }
