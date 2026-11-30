@@ -1286,6 +1286,7 @@ mod tests {
             .try_lock()
             .expect("transaction released descriptor lock");
         descriptor.unlock().unwrap();
+        drop(descriptor);
         let after = identity(&object);
         assert_eq!(
             (after.0, after.1, after.3),
@@ -1317,7 +1318,6 @@ mod tests {
         );
         assert!(!object.exists());
         assert_eq!(identity(&leaf), lock_identity);
-        drop(descriptor);
         drop(root);
         drop(store);
         std::fs::remove_dir_all(&temp).unwrap();
