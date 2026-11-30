@@ -436,10 +436,13 @@ fn zulu_auto_fallback_install_extracts_and_resolves_via_managed() {
     );
 
     // Wire managed::resolve downloader directly into installer::install (Auto -> falls back to Zulu).
+    // detect::discover scans system JVM directories (e.g. /usr/lib/jvm on Linux) even with an empty
+    // Environment, so an unmatched arch ensures managed::resolve exercises the download callback
+    // deterministically on hosts that have a system JDK 17 installed.
     let request = Request {
         required_major: 17,
         component: None,
-        arch: managed::host_arch().unwrap().into(),
+        arch: "nonexistent-test-arch".into(),
         policy: Policy::Managed,
         java_paths: vec![],
         java_override: None,
@@ -502,6 +505,23 @@ fn zulu_auto_fallback_install_extracts_and_resolves_via_managed() {
             Stage::Verifying
         ]
     );
+
+    let recheck_request = Request {
+        required_major: 17,
+        component: None,
+        arch: managed::host_arch().unwrap().into(),
+        policy: Policy::Managed,
+        java_paths: vec![],
+        java_override: None,
+        store_directory: store_dir.to_str().unwrap().into(),
+        allow_download: false,
+    };
+    let rechecked = managed::resolve(Some(&env), &recheck_request, &mut |_, _| {
+        panic!("installed managed runtime should resolve without downloading")
+    })
+    .unwrap();
+    assert_eq!(rechecked.source, Source::Managed);
+    assert_eq!(rechecked.runtime.major_version, 17);
 }
 
 #[cfg(unix)]
