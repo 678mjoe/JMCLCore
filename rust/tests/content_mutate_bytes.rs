@@ -103,6 +103,9 @@ fn run(exe: &str, root: &Path, req: &Value, args: &[String], cli: bool) -> (i32,
 #[ignore = "requires pinned JMCL_ZIG_SOURCE and JMCL_ZIG_ORACLE"]
 fn raw_entry_toggle_remove_preserve_immutable_shared_objects() {
     let zig = pinned_oracle();
+    let allow_zig007 =
+        cfg!(windows) && std::env::var("JMCL_ALLOW_ZIG007_READONLY_RENAME").as_deref() == Ok("1");
+    let mut zig007_corrections = 0usize;
     for server in [false, true] {
         if server && !cfg!(target_os = "linux") {
             continue;
@@ -121,6 +124,8 @@ fn raw_entry_toggle_remove_preserve_immutable_shared_objects() {
                             for cli in [false, true] {
                                 let mut results = vec![];
                                 for exe in [zig.as_str(), env!("CARGO_BIN_EXE_jmcl-core-rust")] {
+                                    let is_zig = exe == zig.as_str();
+                                    let mut zig007_aborted = false;
                                     let t = tempfile::tempdir().unwrap();
                                     let home = t.path().join("demo");
                                     fs::create_dir(&home).unwrap();
@@ -281,6 +286,39 @@ fn raw_entry_toggle_remove_preserve_immutable_shared_objects() {
                                             value["entries"].as_array().unwrap().last().unwrap(),
                                             &retained
                                         );
+                                        if allow_zig007
+                                            && is_zig
+                                            && state == "present"
+                                            && op == "disable"
+                                            && path.exists()
+                                        {
+                                            if cli {
+                                                assert_ne!(output.0, 0);
+                                            } else {
+                                                let resp: Value =
+                                                    serde_json::from_slice(&output.1).unwrap();
+                                                assert_eq!(resp["event"], "error");
+                                            }
+                                            assert_eq!(identity(&path), id);
+                                            assert!(!disabled.exists());
+                                            assert_eq!(value["entries"][0]["enabled"], true);
+                                            for p in [&peer, &object] {
+                                                assert_eq!(identity(p), id);
+                                                assert_eq!(
+                                                    fs::read(p).unwrap(),
+                                                    b"shared opaque payload"
+                                                );
+                                                assert!(
+                                                    fs::metadata(p)
+                                                        .unwrap()
+                                                        .permissions()
+                                                        .readonly()
+                                                );
+                                            }
+                                            zig007_corrections += 1;
+                                            zig007_aborted = true;
+                                            break;
+                                        }
                                         if state != "present" {
                                             assert!(!path.exists());
                                             assert!(!disabled.exists());
@@ -309,7 +347,9 @@ fn raw_entry_toggle_remove_preserve_immutable_shared_objects() {
                                         }
                                         steps.push((output, disk));
                                     }
-                                    results.push(steps);
+                                    if !zig007_aborted {
+                                        results.push(steps);
+                                    }
                                 }
                                 if results.len() == 2 {
                                     assert_eq!(
@@ -323,6 +363,11 @@ fn raw_entry_toggle_remove_preserve_immutable_shared_objects() {
                 }
             }
         }
+    }
+    if allow_zig007 {
+        eprintln!("{zig007_corrections} explicit ZIG-007 content-mutate corrections (not parity)");
+    } else {
+        assert_eq!(zig007_corrections, 0);
     }
 }
 
