@@ -61,12 +61,35 @@ def main():
                 assert value['error']==error,(kind,method,outcome,value)
             def check(label,token,outcome,id_token='"demo"',methods=('get','list')):
                 nonlocal count
+                zig010_allowed=(
+                    os.name=='nt'
+                    and kind=='instance'
+                    and label=='final-root-alias'
+                    and os.environ.get('JMCL_ALLOW_KNOWN_ORACLE_GAPS')=='1'
+                )
                 for method in methods:
-                    before=snapshot(root);outputs=[]
+                    before=snapshot(root);outputs=[];parsed=[]
                     for binary in binaries:
-                        out,v=response(binary,token,method,id_token);semantic(v,method,outcome);outputs.append(out)
+                        out,v=response(binary,token,method,id_token)
                         assert snapshot(root)==before,(kind,label,binary,'disk changed')
-                    assert outputs[0]==outputs[1],(kind,label,method,outputs);count+=1
+                        outputs.append(out);parsed.append(v)
+                    if zig010_allowed and outputs[0]!=outputs[1]:
+                        semantic(parsed[1],method,'root')
+                        if method=='get':
+                            expected_zig={'protocol':1,'id':'directory','event':'error','error':{'code':'INSTANCE_LOAD_FAILED','message':'Failed to load the instance'}}
+                            assert parsed[0]==expected_zig,(kind,label,method,parsed[0])
+                        else:
+                            allowed_zig=(
+                                {'protocol':1,'id':'directory','event':'result','result':{'stage':'instance.list','instances':[]}},
+                                {'protocol':1,'id':'directory','event':'error','error':{'code':'INSTANCE_LIST_FAILED','message':'Failed to list instances'}},
+                            )
+                            assert parsed[0] in allowed_zig,(kind,label,method,parsed[0])
+                        print(f'NOTE: ZIG-010 Windows final-root-alias {kind}.{method} oracle={parsed[0]} rust=INSTANCES_ROOT_ERROR')
+                    else:
+                        for v in parsed:
+                            semantic(v,method,outcome)
+                        assert outputs[0]==outputs[1],(kind,label,method,outputs)
+                    count+=1
             names=[('ascii',b'plain'),('unicode','世界'.encode()),('opaque',b'raw-\xff'),('surrogate',b'raw-\xed\xa0\x80'),('overlong',b'raw-\xc0\xaf'),('truncated',b'raw-\xe2\x82'),('bad-continuation',b'raw-\xe2A')]
             for label,suffix in names:
                 raw=kind.encode()+b'-'+suffix

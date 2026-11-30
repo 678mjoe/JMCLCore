@@ -22,6 +22,7 @@
 | [ZIG-006](#zig-006) | Java 归档解包的 staging 写入边界不足 | 已有隔离证据 | Rust 已实现 staging 边界防护并通过本地 macOS ARM64 离线对抗测试；四平台与实网验收待执行 |
 | [ZIG-007](#zig-007) | Windows 禁用内容换版在只读硬链接重命名时失败 | 原生观察确认特定案例 | Rust 保持禁用状态并完成换版；差分须显式选择窄例外 |
 | [ZIG-008](#zig-008) | Windows loader verbatim 路径混用分隔符导致准备失败 | 原生 neo/success 与最小路径实验已确认 | 75 个引擎 / 12 个 RPC 已观察差异；仅显式精确案例门禁 |
+| [ZIG-010](#zig-010) | Windows `openRoot` 未拒绝最终目录 junction / reparse point | 原生 Windows CI 确认 `instance.get` 放行 junction 后失败 | Rust 显式检查 `FILE_ATTRIBUTE_REPARSE_POINT` 并返回 `INSTANCES_ROOT_ERROR`；需 `JMCL_ALLOW_KNOWN_ORACLE_GAPS=1` |
 
 <a id="zig-001"></a>
 ## ZIG-001 — 超长行后的有效请求被清除
@@ -130,6 +131,16 @@
 - **独立的测试初始化竞态：** 启动握手只表示子进程已生成，不保证应用脚本已经安装 TERM trap。升级测试现在有界等待脚本在 trap 安装之后写出的 `synthetic-start`，再断言必须由 TERM 或 KILL 终止；这只固定测试前提，不修改生产启动握手或掩盖 read 错误。
 - **验证：** 窄回归的两个测试先红后绿；生命周期单元测试 11/11、完整合成生命周期集成测试 8/8 通过。固定 TERM/KILL 升级用例额外连续运行 8 次全部通过，每次包含两个自有子进程；这些有限重复只补充稳定性证据，不能替代确定性回归或承诺永不再现任何竞态。`cargo +1.99.1 clippy --all-targets -- -D warnings` 通过。
 - **范围：** 所有进程、目录和状态均为一次性本地合成夹具；没有真实 Minecraft/Java、SSH、用户服务或 CI 盲重试。此修复是已记录的缺陷修正差异，不能称为与原版所有竞态结果完全一致。
+
+<a id="zig-010"></a>
+## ZIG-010 — Windows openRoot 未拒绝最终目录 junction / reparse point
+
+**分类：原生 Windows CI 观察确认的缺陷（源码链条已核实）。**
+
+- **原生观察：** [Windows CI run 46443167575 / job 141933754121](https://github.com/678mjoe/JMCLCore/actions/runs/46443167575/job/141933754121)（提交 `6204217`）在 `rust/compat/lookup_directory_bytes.py` 的 `final-root-alias`（`mklink /J`）用例中观察到 `instance.get` 返回 `INSTANCE_LOAD_FAILED`（`"Failed to load the instance"`），而非预期的 `INSTANCES_ROOT_ERROR`。
+- **源码与工具链原因：** 固定基线 [`src/instance_store.zig:57–64`](https://github.com/678mjoe/JMCLCore/blob/5a4310debbcee26b3d2391bab2339f79cd6ec52e/src/instance_store.zig#L57-L64) 的 `openRoot` 调用 `createDirPathOpen(..., .{ .open_options = .{ .iterate = true, .follow_symlinks = false } })`。在 Windows 上，Zig 0.16.0 `lib/std/Io/Threaded.zig:3472–3573` 的 `dirCreateDirPathOpenWindows` 将 `.OPEN_REPARSE_POINT = !options.follow_symlinks` 传给 `NtCreateFile`，并在返回 `.SUCCESS` 时直接返回句柄而不校验 `FILE_ATTRIBUTE_REPARSE_POINT`。不同于 POSIX `O_NOFOLLOW` 会对最终符号链接返回 `ELOOP`，NT `FILE_OPEN_REPARSE_POINT` 会直接打开 NTFS junction / reparse point 本体本身并返回成功，随后在读取 `demo/instance.json` 时失败。
+- **Rust 行为：** [`rust/src/instances/windows.rs`](../../rust/src/instances/windows.rs#L82) 通过 [`rust/src/store/windows.rs`](../../rust/src/store/windows.rs#L64) 显式检查 `FILE_ATTRIBUTE_REPARSE_POINT != 0` 并拒绝最终目录 junction，在 `openRoot` 阶段即返回 `INSTANCES_ROOT_ERROR`，与 POSIX `O_NOFOLLOW` 策略保持一致。
+- **精确门禁：** 仅在 Windows 且显式设置 `JMCL_ALLOW_KNOWN_ORACLE_GAPS=1` 时，`rust/compat/lookup_directory_bytes.py` 对 `instance.{get,list}` 的 `final-root-alias` 用例要求 Rust 严格返回 `INSTANCES_ROOT_ERROR` 且磁盘快照完全不变，并仅接受上述 Zig 精确重解析点句柄错误（`instance.get` 返回 `INSTANCE_LOAD_FAILED`，`instance.list` 仅允许返回空列表或 `INSTANCE_LIST_FAILED`，禁止泄露 `instance-alias-target` 中的 `demo`）。`ancestor-alias` 与非 Windows 平台均继续保持严格逐字节一致。
 
 ## 源码确认的独立风险：带凭据请求的跨源重定向
 
