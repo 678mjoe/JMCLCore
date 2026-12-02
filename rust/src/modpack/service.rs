@@ -11,7 +11,6 @@ use crate::{
     store::{ArtifactRoot, Store},
 };
 use serde::Serialize;
-use std::io::Read;
 #[derive(Debug, Serialize)]
 pub struct LoaderSummary {
     pub name: String,
@@ -103,17 +102,11 @@ pub(crate) fn install_bytes<T: install::Transport>(
         super::provider::validate_key(key)?;
     }
     let file = std::fs::File::open(request.file).map_err(io)?;
-    let mut bytes = Vec::new();
-    file.take(planning::MAX_PACK_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    if bytes.len() > planning::MAX_PACK_BYTES {
-        return Err("ModpackTooLarge".into());
-    }
+    let mut archive = super::archive::FileArchive::open(file, planning::MAX_PACK_FILE_BYTES)?;
     if root.contains_directory(request.id).map_err(io)? {
         return Err("InstanceAlreadyExists".into());
     }
-    let pack = Pack::inspect(&bytes, request.api_key.is_some())?;
+    let pack = Pack::inspect_archive(&mut archive, request.api_key.is_some())?;
     let (name, version_id, loader) = pack.identity()?;
     let manifest = pack_manifest(request.id, &name, &version_id, loader.as_ref());
     root.create_bytes(&manifest).map_err(io)?;
@@ -136,9 +129,10 @@ pub(crate) fn install_bytes<T: install::Transport>(
         save_registry(&game, &downloads.entries)?;
         let mut overrides_written = 0;
         for dir in pack.override_directories() {
-            overrides_written += planning::overrides_directory_bytes(&bytes, dir, |path, data| {
-                game.atomic_replace_bytes(path, data).map_err(io)
-            })?;
+            overrides_written +=
+                planning::stream_overrides_directory_bytes(&mut archive, dir, |path, stream| {
+                    game.atomic_replace_writer_bytes(path, |dst| stream(dst).map(|_| ()), io)
+                })?;
         }
         Ok(Summary {
             stage: "modpack.install",
@@ -397,5 +391,40 @@ mod rebuilt_cf_byte_tests {
         assert_eq!(m.encode(), Err("LoaderConflict"));
         assert!(root.create_bytes(&m).is_err());
         assert!(!owner.path().join("invalid").exists());
+    }
+
+    #[test]
+    #[ignore = "real large modpack verification: pass JMCL_REAL_MRPACK=/path/to/pack.mrpack"]
+    fn streams_real_large_mrpack_without_oom() {
+        let path = std::env::var("JMCL_REAL_MRPACK").expect("JMCL_REAL_MRPACK must be set");
+        let file = std::fs::File::open(&path).unwrap();
+        let mut archive =
+            super::super::archive::FileArchive::open(file, planning::MAX_PACK_FILE_BYTES).unwrap();
+        let pack = Pack::inspect_archive(&mut archive, false).unwrap();
+        let (name, mc, loader) = pack.identity().unwrap();
+        let dir_tmp = tempfile::tempdir().unwrap();
+        let root = Root::open(dir_tmp.path().to_str().unwrap()).unwrap();
+        let manifest = pack_manifest("real-pack-test", &name, &mc, loader.as_ref());
+        root.create_bytes(&manifest).unwrap();
+        let game = root.game_root("real-pack-test").unwrap();
+        let mut overrides_written = 0usize;
+        for dir in pack.override_directories() {
+            overrides_written +=
+                planning::stream_overrides_directory_bytes(&mut archive, dir, |rel, stream| {
+                    game.atomic_replace_writer_bytes(rel, |dst| stream(dst).map(|_| ()), io)
+                })
+                .unwrap();
+        }
+        assert!(overrides_written > 0);
+        println!(
+            "real_pack={:?} mc={} loader={:?} overrides_written={}",
+            String::from_utf8_lossy(name.as_bytes()),
+            mc,
+            loader.map(|l| (
+                l.loader.name().to_string(),
+                String::from_utf8_lossy(l.version.as_bytes()).to_string(),
+            )),
+            overrides_written
+        );
     }
 }

@@ -658,6 +658,43 @@ impl ArtifactRoot {
         let _ = rfs::unlinkat(&parent, temp.as_str(), AtFlags::empty());
         result
     }
+    /// Stream bytes into a newly created temp file with buffered 64 KiB writes
+    /// and atomically rename into place without per-file fsync storms.
+    pub fn atomic_replace_writer_bytes<T, E>(
+        &self,
+        relative: &[u8],
+        write: impl FnOnce(&mut dyn io::Write) -> Result<T, E>,
+        map_io: impl Fn(io::Error) -> E,
+    ) -> Result<T, E> {
+        let (parent, name) = self.native_parent(relative).map_err(&map_io)?;
+        let temp = format!(".jmcl-replace-{}", unique());
+        let result = (|| {
+            let output = File::from(
+                cv(rfs::openat(
+                    &parent,
+                    temp.as_str(),
+                    OFlags::WRONLY
+                        | OFlags::CREATE
+                        | OFlags::EXCL
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC,
+                    Mode::from_raw_mode(0o644),
+                ))
+                .map_err(&map_io)?,
+            );
+            let value = {
+                let mut writer = io::BufWriter::with_capacity(64 * 1024, &output);
+                let value = write(&mut writer)?;
+                writer.flush().map_err(&map_io)?;
+                value
+            };
+            drop(output);
+            cv(rfs::renameat(&parent, temp.as_str(), &parent, &name)).map_err(&map_io)?;
+            Ok(value)
+        })();
+        let _ = rfs::unlinkat(&parent, temp.as_str(), AtFlags::empty());
+        result
+    }
     pub fn remove_tree(&self, relative: &str) -> io::Result<()> {
         fn remove(parent: &File, name: &std::ffi::OsStr) -> io::Result<()> {
             let stat = cv(rfs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW))?;

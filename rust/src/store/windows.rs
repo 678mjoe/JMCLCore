@@ -941,6 +941,32 @@ impl ArtifactRoot {
         }
         result
     }
+    /// Stream bytes into a newly created temp file with buffered 64 KiB writes
+    /// and atomically rename into place without per-file fsync storms.
+    pub fn atomic_replace_writer_bytes<T, E>(
+        &self,
+        relative: &[u8],
+        write: impl FnOnce(&mut dyn io::Write) -> Result<T, E>,
+        map_io: impl Fn(io::Error) -> E,
+    ) -> Result<T, E> {
+        let (parent, name) = self.native_parent(relative).map_err(&map_io)?;
+        let temp = format!(".jmcl-replace-{}", unique());
+        let output = create_file(&parent, temp.as_ref()).map_err(&map_io)?;
+        let result = (|| {
+            let value = {
+                let mut writer = io::BufWriter::with_capacity(64 * 1024, &output);
+                let value = write(&mut writer)?;
+                writer.flush().map_err(&map_io)?;
+                value
+            };
+            named_op(&output, &parent, name.as_ref(), true).map_err(&map_io)?;
+            Ok(value)
+        })();
+        if result.is_err() {
+            let _ = unlink(&output);
+        }
+        result
+    }
     pub fn remove_tree(&self, relative: &str) -> io::Result<()> {
         let (parent, name) = self.parent(relative, false)?;
         remove_tree(&parent, name.as_ref())

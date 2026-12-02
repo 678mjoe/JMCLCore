@@ -323,3 +323,46 @@ fn curseforge_required_optional_cached_project_and_caller_key() {
     assert_eq!(err.name(), "CurseforgeDownloadUnavailable");
     assert!(!tmp.path().join("instances/unavailable").exists());
 }
+#[test]
+fn streaming_modpack_handles_empty_override_dir_and_zip64_end_to_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hash = format!("{:x}", Sha1::digest(b"hello"));
+    let index = json!({"formatVersion":1,"game":"minecraft","name":"Zip64 Pack","dependencies":{"minecraft":"1.21"},"files":[{"path":"mods/a.jar","hashes":{"sha1":hash},"fileSize":5,"downloads":["https://fixture/a.jar"]}]});
+    let path = tmp.path().join("zip64.mrpack");
+    let deflated = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(true);
+    let mut z = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    z.start_file("modrinth.index.json", deflated).unwrap();
+    z.write_all(&serde_json::to_vec(&index).unwrap()).unwrap();
+    z.add_directory("overrides/shaderpacks/", deflated).unwrap();
+    z.start_file("overrides/config/big.txt", deflated).unwrap();
+    let payload = vec![b'A'; 512 * 1024];
+    z.write_all(&payload).unwrap();
+    z.finish().unwrap();
+
+    let t = Fake {
+        body: b"hello".to_vec(),
+        calls: AtomicUsize::new(0),
+    };
+    let summary = run(tmp.path(), "zip64-pack", path.to_str().unwrap(), &t).unwrap();
+    assert_eq!(summary.overrides_written, 1);
+    let written = fs::read(
+        tmp.path()
+            .join("instances/zip64-pack/.minecraft/config/big.txt"),
+    )
+    .unwrap();
+    assert_eq!(written, payload);
+
+    // Non-empty directory record must still be rejected cleanly.
+    let bad_path = tmp.path().join("bad-dir.mrpack");
+    let mut bad = zip::ZipWriter::new(fs::File::create(&bad_path).unwrap());
+    bad.start_file("modrinth.index.json", deflated).unwrap();
+    bad.write_all(&serde_json::to_vec(&index).unwrap()).unwrap();
+    bad.start_file("overrides/shaderpacks/", deflated).unwrap();
+    bad.write_all(b"unexpected").unwrap();
+    bad.finish().unwrap();
+    let err = run(tmp.path(), "bad-dir-pack", bad_path.to_str().unwrap(), &t).unwrap_err();
+    assert_eq!(err.name(), "UnsafePath");
+    assert!(!tmp.path().join("instances/bad-dir-pack").exists());
+}

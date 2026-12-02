@@ -186,3 +186,42 @@ fn known_duplicate_fields_rejected_unknown_ignored() {
         "DuplicateField"
     )
 }
+#[test]
+fn file_archive_streams_stored_deflated_and_zip64_entries() {
+    use std::io::{Cursor, Write};
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let deflated = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    w.start_file("stored.txt", stored).unwrap();
+    w.write_all(b"plain payload").unwrap();
+    w.start_file("deflated.txt", deflated).unwrap();
+    w.write_all(&vec![b'x'; 128 * 1024]).unwrap();
+    let bytes = w.finish().unwrap().into_inner();
+    let len = bytes.len() as u64;
+    let err = archive::FileArchive::open(Cursor::new(&bytes), len - 1)
+        .err()
+        .unwrap();
+    assert_eq!(err.name(), "ModpackTooLarge");
+    let mut arc = archive::FileArchive::open(Cursor::new(&bytes), MAX_PACK_FILE_BYTES).unwrap();
+    let e_stored = arc.find("stored.txt").unwrap().unwrap();
+    assert_eq!(arc.read_entry(&e_stored, 1024).unwrap(), b"plain payload");
+    let e_def = arc.find("deflated.txt").unwrap().unwrap();
+    let mut streamed = Vec::new();
+    let n = arc
+        .stream_entry(&e_def, MAX_OVERRIDE_FILE_BYTES, &mut streamed)
+        .unwrap();
+    assert_eq!(n, 128 * 1024);
+    assert_eq!(streamed, vec![b'x'; 128 * 1024]);
+
+    let mut z64 = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    z64.start_file("modrinth.index.json", deflated.large_file(true))
+        .unwrap();
+    z64.write_all(&serde_json::to_vec(&mr()).unwrap()).unwrap();
+    let z64_bytes = z64.finish().unwrap().into_inner();
+    let mut z64_arc =
+        archive::FileArchive::open(Cursor::new(&z64_bytes), MAX_PACK_FILE_BYTES).unwrap();
+    let pack = Pack::inspect_archive(&mut z64_arc, false).unwrap();
+    assert!(matches!(pack, Pack::Modrinth(_)));
+}

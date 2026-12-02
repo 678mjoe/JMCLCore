@@ -8,6 +8,10 @@ use crate::{
     plan::{Target, Usage},
 };
 pub const MAX_PACK_BYTES: usize = 512 * 1024 * 1024;
+pub const MAX_PACK_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const MAX_OVERRIDE_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_OVERRIDES_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const MAX_OVERRIDE_COUNT: usize = 65_536;
 #[derive(Debug)]
 pub enum Pack {
     Modrinth(Mrpack),
@@ -34,6 +38,25 @@ impl Pack {
                 &entry,
                 Curseforge::MAX_BYTES,
             )?)?));
+        }
+        Err("UnknownModpackFormat".into())
+    }
+    pub fn inspect_archive<R: std::io::Read + std::io::Seek>(
+        archive: &mut super::archive::FileArchive<R>,
+        has_api_key: bool,
+    ) -> Result<Self, Error> {
+        if let Some(entry) = archive.find("modrinth.index.json")? {
+            return Ok(Self::Modrinth(Mrpack::parse(
+                &archive.read_entry(&entry, Mrpack::MAX_BYTES)?,
+            )?));
+        }
+        if let Some(entry) = archive.find("manifest.json")? {
+            if !has_api_key {
+                return Err("CurseforgeApiKeyRequired".into());
+            }
+            return Ok(Self::Curseforge(Curseforge::parse(
+                &archive.read_entry(&entry, Curseforge::MAX_BYTES)?,
+            )?));
         }
         Err("UnknownModpackFormat".into())
     }
@@ -338,6 +361,63 @@ pub fn overrides(
             data,
         )
     })
+}
+
+/// Stream overrides directly from a seekable ZIP archive, enforcing per-file
+/// and total byte ceilings while skipping safe empty directory records.
+pub(crate) fn stream_overrides_directory_bytes<R: std::io::Read + std::io::Seek>(
+    archive: &mut super::archive::FileArchive<R>,
+    directory: &[u8],
+    mut write: impl FnMut(
+        &[u8],
+        &mut dyn FnMut(&mut dyn std::io::Write) -> Result<u64, Error>,
+    ) -> Result<(), Error>,
+) -> Result<usize, Error> {
+    let mut prefix = directory.to_vec();
+    prefix.push(b'/');
+    let mut cursor = archive.cursor();
+    let mut count = 0usize;
+    let mut total = 0u64;
+    while let Some(e) = archive.next_entry(&mut cursor)? {
+        let Some(stripped) = e.name.strip_prefix(prefix.as_slice()) else {
+            continue;
+        };
+        if stripped.is_empty() {
+            continue;
+        }
+        if stripped.ends_with(b"/") {
+            let dir = &stripped[..stripped.len() - 1];
+            schema::relative_path_bytes(dir)?;
+            if dir.len() > 512 {
+                return Err("InvalidModpackOverride".into());
+            }
+            if e.size != 0 || e.compressed > 16 {
+                return Err("UnsafePath".into());
+            }
+            continue;
+        }
+        let Some(relative) = override_relative(&e.name, &prefix)? else {
+            continue;
+        };
+        if count >= MAX_OVERRIDE_COUNT {
+            return Err("TooManyModpackOverrides".into());
+        }
+        if e.size > MAX_OVERRIDE_FILE_BYTES {
+            return Err("ZipEntryTooLarge".into());
+        }
+        total = total
+            .checked_add(e.size)
+            .ok_or(Error::from("ModpackOverridesTooLarge"))?;
+        if total > MAX_OVERRIDES_TOTAL_BYTES {
+            return Err("ModpackOverridesTooLarge".into());
+        }
+        let entry = e.clone();
+        write(relative, &mut |dst| {
+            archive.stream_entry(&entry, MAX_OVERRIDE_FILE_BYTES, dst)
+        })?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 #[cfg(test)]
